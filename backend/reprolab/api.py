@@ -1,4 +1,4 @@
-"""FastAPI HTTP service for ReproLab Person 1 backend."""
+"""FastAPI HTTP service for the ReproLab backend."""
 
 from __future__ import annotations
 
@@ -13,16 +13,27 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 
 from reprolab.benchmarks import generate_benchmark_pdf, get_benchmark_model, list_benchmarks
+from reprolab.digitizer.images import DigitizationError
+from reprolab.digitizer.pipeline import digitize_figure
 from reprolab.exporter import export_jupyter_notebook, export_python_script
 from reprolab.extraction.pipeline import available_llm_backends, extract_from_pdf
 from reprolab.math_compiler.compiler import ModelCompilationError, compile_ode_system
 from reprolab.math_compiler.validator import validate_model_ir
+from reprolab.replication.divergence import diagnose_divergence
+from reprolab.replication.observations import ReplicationError
+from reprolab.replication.scoring import score_replication
+from reprolab.replication.simulator import SimulationError
 from reprolab.schemas import (
+    DiagnosisReport,
+    DigitizedFigure,
+    DigitizeRequest,
     ExtractionResponse,
     ModelIR,
     NotebookExportRequest,
     PreviewSimulationRequest,
     PreviewSimulationResponse,
+    ReplicationReport,
+    ReplicationRequest,
     ValidationReport,
 )
 
@@ -30,11 +41,11 @@ _DEFAULT_CORS = "http://localhost:3000,http://localhost:5173,http://127.0.0.1:30
 _cors_origins = [o.strip() for o in os.getenv("REPROLAB_CORS_ORIGINS", _DEFAULT_CORS).split(",") if o.strip()]
 
 app = FastAPI(
-    title="ReproLab Backend API (Person 1)",
+    title="ReproLab Backend API",
     version="0.1.0",
     description=(
         "PDF ODE extraction, safe SymPy mathematical validation/compilation, "
-        "preview simulation, curated benchmarks, and Jupyter notebook export."
+        "figure digitization, replication scoring, divergence diagnosis, curated benchmarks, and Jupyter notebook export."
     ),
 )
 app.add_middleware(
@@ -56,6 +67,13 @@ async def _compilation_error_handler(_request: Request, exc: ModelCompilationErr
         status_code=422,
         content={"detail": {"message": str(exc), "validation": exc.report.model_dump()}},
     )
+
+
+@app.exception_handler(DigitizationError)
+@app.exception_handler(ReplicationError)
+@app.exception_handler(SimulationError)
+async def _replication_error_handler(_request: Request, exc: ValueError) -> JSONResponse:
+    return JSONResponse(status_code=422, content={"detail": {"message": str(exc)}})
 
 
 @app.get("/health")
@@ -124,6 +142,21 @@ def api_simulate_preview(request: PreviewSimulationRequest) -> PreviewSimulation
         num_points=request.num_points,
         method=request.method,
     )
+
+
+@app.post("/api/v1/digitize", response_model=DigitizedFigure)
+def api_digitize(request: DigitizeRequest) -> DigitizedFigure:
+    return digitize_figure(request)
+
+
+@app.post("/api/v1/replicate", response_model=ReplicationReport)
+def api_replicate(request: ReplicationRequest) -> ReplicationReport:
+    return score_replication(request)
+
+
+@app.post("/api/v1/diagnose", response_model=DiagnosisReport)
+def api_diagnose(request: ReplicationRequest) -> DiagnosisReport:
+    return diagnose_divergence(request)
 
 
 @app.post("/api/v1/export/notebook")

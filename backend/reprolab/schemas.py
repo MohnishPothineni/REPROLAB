@@ -182,3 +182,147 @@ class NotebookExportRequest(BaseModel):
     parameter_overrides: dict[str, float] = Field(default_factory=dict)
     initial_overrides: dict[str, float] = Field(default_factory=dict)
     replication_metrics: dict[str, float] | None = None
+
+
+# --- Figure digitization ------------------------------------------------------------------------
+
+AxisScale = Literal["linear", "log"]
+
+
+class PlotFrame(BaseModel):
+    """Pixel position of the plot's axis lines; the origin is the image's top-left corner."""
+
+    left: float
+    top: float
+    right: float
+    bottom: float
+
+    @model_validator(mode="after")
+    def _validate_extent(self) -> "PlotFrame":
+        if self.right <= self.left or self.bottom <= self.top:
+            raise ValueError("Plot frame must have right > left and bottom > top.")
+        return self
+
+
+class AxisCalibration(BaseModel):
+    """Maps a pixel coordinate to data units: ``value = slope * pixel + intercept``.
+
+    On a log axis the same line gives ``log10(value)``.
+    """
+
+    slope: float
+    intercept: float
+    scale: AxisScale = "linear"
+    source: Literal["tick_labels", "manual"]
+    bounds: tuple[float, float] = Field(..., description="Data values at the two frame edges (min, max).")
+
+
+class DigitizedCurve(BaseModel):
+    curve_id: str
+    color_hex: str
+    label: str | None = Field(default=None, description="Legend text printed next to this curve's colour.")
+    x: list[float]
+    y: list[float]
+
+
+class DigitizedFigure(BaseModel):
+    image_width: int = Field(..., ge=1)
+    image_height: int = Field(..., ge=1)
+    frame: PlotFrame
+    x_axis: AxisCalibration
+    y_axis: AxisCalibration
+    curves: list[DigitizedCurve] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+class DigitizeRequest(BaseModel):
+    """A figure image plus optional manual corrections for anything auto-detection gets wrong.
+
+    ``x_bounds`` and ``y_bounds`` are the values at the frame edges, not the range of the data.
+    """
+
+    image_base64: str = Field(..., min_length=1)
+    frame: PlotFrame | None = None
+    x_bounds: tuple[float, float] | None = None
+    y_bounds: tuple[float, float] | None = None
+    x_scale: AxisScale = "linear"
+    y_scale: AxisScale = "linear"
+
+
+# --- Replication scoring ------------------------------------------------------------------------
+
+
+class ReplicationRequest(BaseModel):
+    model_ir: ModelIR
+    figure: DigitizedFigure
+    parameter_overrides: dict[str, float] = Field(default_factory=dict)
+    initial_overrides: dict[str, float] = Field(default_factory=dict)
+    curve_assignment: dict[str, str] = Field(
+        default_factory=dict, description="Optional curve_id -> state variable symbol pins."
+    )
+
+
+class CurveScore(BaseModel):
+    curve_id: str
+    variable: str
+    r_squared: float
+    rmse: float = Field(..., description="In the units of the figure's y axis.")
+    nrmse: float = Field(..., description="RMSE divided by the published curve's range.")
+    observed_peak_time: float | None = None
+    simulated_peak_time: float | None = None
+    peak_time_error: float | None = None
+    overlay_pixels: list[tuple[float, float]] = Field(
+        default_factory=list, description="Simulated curve in image pixels, ready to draw over the figure."
+    )
+
+
+class ReplicationReport(BaseModel):
+    status: Literal["verified", "divergent"]
+    r_squared: float
+    nrmse: float
+    curves: list[CurveScore]
+    warnings: list[str] = Field(default_factory=list)
+
+
+# --- Divergence diagnosis -----------------------------------------------------------------------
+
+DivergenceCause = Literal["missing_value", "unit_mismatch", "decimal_typo", "misprinted_value"]
+
+
+class ValueCorrection(BaseModel):
+    symbol: str
+    kind: Literal["parameter", "initial_condition"]
+    cause: DivergenceCause
+    published_value: float | None
+    corrected_value: float
+    unit: str | None = None
+    explanation: str
+
+
+class FitStep(BaseModel):
+    """One optimizer iteration, so the UI can replay convergence."""
+
+    values: dict[str, float]
+    r_squared: float
+
+
+class DivergenceHypothesis(BaseModel):
+    corrections: list[ValueCorrection]
+    r_squared: float
+    nrmse: float
+    reproduces_figure: bool
+    fit_history: list[FitStep] = Field(default_factory=list)
+
+
+class DiagnosisReport(BaseModel):
+    status: Literal["already_verified", "explained", "unresolved"]
+    summary: str
+    baseline: ReplicationReport | None = Field(
+        default=None,
+        description="Score with the published values; None when values are missing or cannot be simulated.",
+    )
+    best: DivergenceHypothesis | None = None
+    alternatives: list[DivergenceHypothesis] = Field(
+        default_factory=list, description="Other corrections that fit the figure about equally well."
+    )
+    corrected: ReplicationReport | None = None

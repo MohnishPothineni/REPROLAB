@@ -8,7 +8,7 @@ ReproLab extracts ODE models from research PDFs, compiles them safely with SymPy
 
 ```text
 .
-├── backend/              # Self-contained Python package (Person 1)
+├── backend/              # Self-contained Python package
 │   ├── pyproject.toml
 │   ├── .env.example
 │   ├── reprolab/
@@ -19,7 +19,9 @@ ReproLab extracts ODE models from research PDFs, compiles them safely with SymPy
 │   │   ├── pdf.py            # PyMuPDF text + raster/vector-plot figure extractor
 │   │   ├── schemas.py        # Shared Pydantic v2 ModelIR & API contracts
 │   │   ├── extraction/       # Offline heuristic + Gemini/Anthropic/OpenAI extractors
-│   │   └── math_compiler/    # Safe LaTeX/Unicode parser, validator, SciPy compiler
+│   │   ├── math_compiler/    # Safe LaTeX/Unicode parser, validator, SciPy compiler
+│   │   ├── digitizer/        # Figure image -> calibrated curves (OpenCV + offline tick-label OCR)
+│   │   └── replication/      # ODE simulator, R²/RMSE scoring, inverse fitter, divergence debugger
 │   └── tests/
 └── docs/
     ├── INTEGRATION.md        # Handoff guide for Person 2 & Person 3
@@ -52,4 +54,4 @@ uv run reprolab export seir.json --format py --out seir_replication.py
 uv run reprolab schema --out ../docs/model_ir.schema.json
 ```
 
-See [`docs/INTEGRATION.md`](docs/INTEGRATION.md) for Person 2 Python imports and Person 3 HTTP endpoints.
+See [`docs/INTEGRATION.md`](docs/INTEGRATION.md) for Python imports and HTTP endpoints.
