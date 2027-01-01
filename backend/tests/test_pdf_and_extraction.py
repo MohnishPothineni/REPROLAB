@@ -1,4 +1,4 @@
-"""Tests for PDF parsing (raster + vector crops), heuristic extraction, and mocked LLM extractors."""
+"""Tests for PDF parsing (raster + vector crops via PyMuPDF Pixmap), heuristic extraction, and mocked LLM extraction."""
 
 from __future__ import annotations
 
@@ -19,14 +19,9 @@ except ImportError:  # pragma: no cover
     import fitz
 
 from reprolab.benchmarks import BENCHMARK_IDS, generate_benchmark_pdf, get_benchmark_model
-from reprolab.extraction import (
-    AnthropicModelExtractor,
-    GeminiModelExtractor,
-    OpenAIModelExtractor,
-    extract_from_pdf,
-    extract_json_object,
-)
-from reprolab.math_compiler import compile_ode_system
+from reprolab.extraction.llm import extract_json_object, extract_via_llm
+from reprolab.extraction.pipeline import extract_from_pdf
+from reprolab.math_compiler.compiler import compile_ode_system
 from reprolab.pdf import parse_pdf
 
 
@@ -46,18 +41,15 @@ def test_benchmark_pdf_roundtrip_heuristic_extraction(benchmark_id: str, tmp_pat
 
     expected_ir = get_benchmark_model(benchmark_id)
     assert len(resp.model_ir.equations) == len(expected_ir.equations)
-    assert resp.validation.is_valid
-    assert resp.validation.is_simulatable
+    assert resp.validation.is_valid and resp.validation.is_simulatable
 
-    compiled = compile_ode_system(resp.model_ir)
-    sim = compiled.simulate_preview(num_points=50)
+    sim = compile_ode_system(resp.model_ir).simulate_preview(num_points=50)
     assert sim.success
     if benchmark_id == "biomodels_unit_mismatch":
         assert any(i.code == "UNIT_MISMATCH" for i in resp.validation.issues)
 
 
 def test_vector_plot_crop_fallback(tmp_path: Path) -> None:
-    # Build a Matplotlib vector PDF (no raster images) and embed it into a page with a caption.
     fig, ax = plt.subplots(figsize=(5.5, 3.2))
     ax.plot([0, 1, 2, 3, 4], [0, 1, 4, 2, 5], linewidth=2.0, label="Signal")
     ax.set_xlabel("Time (s)")
@@ -86,50 +78,35 @@ def test_vector_plot_crop_fallback(tmp_path: Path) -> None:
 
 
 def test_extract_json_object_with_markdown_fence() -> None:
-    raw = 'Here is the extracted JSON:\n```json\n{"a": 1, "b": "ok"}\n```\nDone.'
-    assert extract_json_object(raw) == {"a": 1, "b": "ok"}
+    assert extract_json_object('Result:\n```json\n{"a": 1, "b": "ok"}\n```\nDone.') == {"a": 1, "b": "ok"}
 
 
-def test_mocked_llm_extractors_gemini_anthropic_openai() -> None:
+def test_mocked_llm_providers_and_repair_retry() -> None:
     seir = get_benchmark_model("seir_epidemic")
-    pdf_bytes = generate_benchmark_pdf("seir_epidemic")
-    parsed = parse_pdf(pdf_bytes)
-    fenced_payload = "```json\n" + json.dumps(seir.model_dump(mode="json")) + "\n```"
+    parsed = parse_pdf(generate_benchmark_pdf("seir_epidemic"))
+    fenced = "```json\n" + json.dumps(seir.model_dump(mode="json")) + "\n```"
 
-    # Gemini (also tests repair retry on invalid first response)
     gemini_calls = {"n": 0}
 
-    def gemini_handler(request: httpx.Request) -> httpx.Response:
+    def gemini_handler(_req: httpx.Request) -> httpx.Response:
         gemini_calls["n"] += 1
-        text = "not valid json {" if gemini_calls["n"] == 1 else fenced_payload
-        return httpx.Response(
-            200,
-            json={"candidates": [{"content": {"parts": [{"text": text}]}}]},
-        )
+        text = "not valid json {" if gemini_calls["n"] == 1 else fenced
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": text}]}}]})
 
     with httpx.Client(transport=httpx.MockTransport(gemini_handler)) as client:
-        ext = GeminiModelExtractor(api_key="test-key", client=client)
-        ir = ext.extract(parsed)
+        ir_g = extract_via_llm("gemini", parsed, api_key="test-key", client=client)
     assert gemini_calls["n"] == 2
-    assert ir.extraction_metadata.extractor == "gemini"
-    assert ir.target_figure is not None and ir.target_figure.image_base64
+    assert ir_g.extraction_metadata.extractor == "gemini"
+    assert ir_g.target_figure is not None and ir_g.target_figure.image_base64
 
-    # Anthropic
-    def anthropic_handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"content": [{"type": "text", "text": fenced_payload}]})
+    with httpx.Client(
+        transport=httpx.MockTransport(lambda _r: httpx.Response(200, json={"content": [{"type": "text", "text": fenced}]}))
+    ) as client:
+        ir_a = extract_via_llm("anthropic", parsed, api_key="test-key", client=client)
+    assert ir_a.extraction_metadata.extractor == "anthropic" and len(ir_a.equations) == 4
 
-    with httpx.Client(transport=httpx.MockTransport(anthropic_handler)) as client:
-        ext_a = AnthropicModelExtractor(api_key="test-key", client=client)
-        ir_a = ext_a.extract(parsed)
-    assert ir_a.extraction_metadata.extractor == "anthropic"
-    assert len(ir_a.equations) == 4
-
-    # OpenAI
-    def openai_handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"choices": [{"message": {"content": fenced_payload}}]})
-
-    with httpx.Client(transport=httpx.MockTransport(openai_handler)) as client:
-        ext_o = OpenAIModelExtractor(api_key="test-key", client=client)
-        ir_o = ext_o.extract(parsed)
-    assert ir_o.extraction_metadata.extractor == "openai"
-    assert len(ir_o.state_variables) == 4
+    with httpx.Client(
+        transport=httpx.MockTransport(lambda _r: httpx.Response(200, json={"choices": [{"message": {"content": fenced}}]}))
+    ) as client:
+        ir_o = extract_via_llm("openai", parsed, api_key="test-key", client=client)
+    assert ir_o.extraction_metadata.extractor == "openai" and len(ir_o.state_variables) == 4

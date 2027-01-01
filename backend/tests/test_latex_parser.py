@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 import sympy as sp
 
-from reprolab.math_compiler import (
+from reprolab.math_compiler.latex_parser import (
     UnsafeExpressionError,
     build_safe_ident_map,
     parse_math_expression,
@@ -18,8 +18,7 @@ def test_nested_fractions_and_sqrt() -> None:
         ["alpha", "beta", "x", "N"],
     )
     alpha, beta, x, N = [sp.Symbol(s, real=True) for s in ("alpha", "beta", "x", "N")]
-    expected = (alpha + beta / (1 + sp.sqrt(x))) / N
-    assert sp.simplify(expr - expected) == 0
+    assert sp.simplify(expr - (alpha + beta / (1 + sp.sqrt(x))) / N) == 0
 
 
 def test_unicode_greek_and_operators() -> None:
@@ -39,24 +38,18 @@ def test_subscripts_and_powers() -> None:
         r"-k_{12} C_{central} + k_{21} C_{periph} + a^{2} - b^3 + \left(x + 1\right)\; y",
         ["k_12", "C_central", "k_21", "C_periph", "a", "b", "x", "y"],
     )
-    names = {s.name for s in expr.free_symbols}
-    assert names == {"k_12", "C_central", "k_21", "C_periph", "a", "b", "x", "y"}
+    assert {s.name for s in expr.free_symbols} == {"k_12", "C_central", "k_21", "C_periph", "a", "b", "x", "y"}
     a, b = sp.Symbol("a", real=True), sp.Symbol("b", real=True)
     assert expr.subs({s: 0 for s in expr.free_symbols if s not in (a, b)}) == a**2 - b**3
 
 
 def test_implicit_multiplication_and_concatenated_symbols() -> None:
-    expr = parse_math_expression(
-        r"-\frac{\beta SI}{N} + 2(S + I)E",
-        ["beta", "S", "I", "N", "E"],
-    )
+    expr = parse_math_expression(r"-\frac{\beta SI}{N} + 2(S + I)E", ["beta", "S", "I", "N", "E"])
     beta, S, I, N, E = [sp.Symbol(s, real=True) for s in ("beta", "S", "I", "N", "E")]
-    expected = -beta * S * I / N + 2 * (S + I) * E
-    assert sp.simplify(expr - expected) == 0
+    assert sp.simplify(expr - (-beta * S * I / N + 2 * (S + I) * E)) == 0
 
 
 def test_sympy_builtin_collision_guard() -> None:
-    # S, E, I, N, C, O, Q, beta, gamma are all built-in SymPy objects/functions.
     syms = ["S", "E", "I", "N", "C", "O", "Q", "beta", "gamma"]
     expr = parse_math_expression("S + E + I + N + C + O + Q + beta + gamma", syms)
     assert {s.name for s in expr.free_symbols} == set(syms)
