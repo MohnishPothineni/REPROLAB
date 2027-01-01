@@ -43,9 +43,7 @@ _ALLOWED_SYMPY_FUNCS: tuple[type, ...] = (
     sp.Piecewise,
 )
 
-ALLOWED_CONSTANTS: dict[str, sp.Expr] = {
-    "pi": sp.pi,
-}
+ALLOWED_CONSTANTS: dict[str, sp.Expr] = {"pi": sp.pi}
 
 _FORBIDDEN_KEYWORDS = {
     "import",
@@ -81,7 +79,7 @@ _FORBIDDEN_KEYWORDS = {
     "execfile",
 }
 
-_GREEK_UNICODE_MAP = {
+GREEK_UNICODE_MAP: dict[str, str] = {
     "α": "alpha",
     "β": "beta",
     "γ": "gamma",
@@ -112,49 +110,41 @@ _GREEK_UNICODE_MAP = {
     "Ω": "Omega",
 }
 
-_GREEK_LATEX_MAP = {
-    r"\varepsilon": "epsilon",
-    r"\vartheta": "theta",
-    r"\varphi": "phi",
-    r"\alpha": "alpha",
-    r"\beta": "beta",
-    r"\gamma": "gamma",
-    r"\delta": "delta",
-    r"\epsilon": "epsilon",
-    r"\zeta": "zeta",
-    r"\eta": "eta",
-    r"\theta": "theta",
-    r"\kappa": "kappa",
-    r"\lambda": "lambda",
-    r"\mu": "mu",
-    r"\nu": "nu",
-    r"\xi": "xi",
-    r"\rho": "rho",
-    r"\sigma": "sigma",
-    r"\tau": "tau",
-    r"\phi": "phi",
-    r"\chi": "chi",
-    r"\psi": "psi",
-    r"\omega": "omega",
-    r"\Gamma": "Gamma",
-    r"\Delta": "Delta",
-    r"\Lambda": "Lambda",
-    r"\Sigma": "Sigma",
-    r"\Omega": "Omega",
+_LATEX_TOKEN_MAP: dict[str, str] = {
+    "exp": "exp",
+    "ln": "ln",
+    "log": "log",
+    "sin": "sin",
+    "cos": "cos",
+    "tan": "tan",
+    "pi": "pi",
+    "max": "max",
+    "min": "min",
+    "cdot": "*",
+    "times": "*",
+    "div": "/",
+    "varepsilon": "epsilon",
+    "vartheta": "theta",
+    "varphi": "phi",
+    **{name: name for name in GREEK_UNICODE_MAP.values()},
 }
 
+_LATEX_TOKEN_RE = re.compile(
+    r"\\(" + "|".join(sorted(_LATEX_TOKEN_MAP, key=len, reverse=True)) + r")(?![A-Za-z])"
+)
+_LATEX_WRAPPER_RE = re.compile(r"\\(?:mathrm|text(?:it|bf)?|math(?:it|bf|sf)|operatorname)\s*")
+_FRAC_RE = re.compile(r"\\[dt]?frac\s*")
+_SQRT_RE = re.compile(r"\\sqrt\s*")
+
 _TOKEN_RE = re.compile(
-    r"""
-    (?P<NUMBER>(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)
-    |(?P<OP>\*\*|[+\-*/(),])
-    |(?P<IDENT>[A-Za-z_][A-Za-z0-9_]*)
-    |(?P<WS>\s+)
-    |(?P<OTHER>.)
-    """,
-    re.VERBOSE,
+    r"(?P<NUMBER>(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)"
+    r"|(?P<OP>\*\*|[+\-*/(),])"
+    r"|(?P<IDENT>[A-Za-z_][A-Za-z0-9_]*)"
+    r"|(?P<WS>\s+)"
+    r"|(?P<OTHER>.)"
 )
 
-_SUBSCRIPT_MAP = str.maketrans("₀₁₂₃₄₅₆₇₈₉", "0123456789")
+_UNICODE_OPS_MAP = str.maketrans("−–—×·∗⋅÷₀₁₂₃₄₅₆₇₈₉", "---****/0123456789")
 _SUPERSCRIPT_MAP = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺", "0123456789-+")
 
 
@@ -181,7 +171,6 @@ def build_safe_ident_map(symbols: Iterable[str]) -> dict[str, str]:
     """Build a deterministic bijective mapping from original symbols to safe Python identifiers."""
     ordered = list(dict.fromkeys(symbols))
     taken: set[str] = set()
-    # Reserve non-keyword names first so e.g. 'lambda' gets 'lambda__2' if 'lambda_' already exists.
     mapping: dict[str, str] = {}
     for sym in ordered:
         if not keyword.iskeyword(sym) and sym not in _FORBIDDEN_KEYWORDS and sym.isidentifier():
@@ -196,10 +185,9 @@ def build_safe_ident_map(symbols: Iterable[str]) -> dict[str, str]:
 def _find_matching_brace(text: str, open_idx: int) -> int:
     depth = 0
     for i in range(open_idx, len(text)):
-        ch = text[i]
-        if ch == "{":
+        if text[i] == "{":
             depth += 1
-        elif ch == "}":
+        elif text[i] == "}":
             depth -= 1
             if depth == 0:
                 return i
@@ -207,13 +195,7 @@ def _find_matching_brace(text: str, open_idx: int) -> int:
 
 
 def _replace_frac(text: str) -> str:
-    """Recursively convert \\frac{num}{den}, \\dfrac{num}{den}, \\tfrac{num}{den}."""
-    pattern = re.compile(r"\\[dt]?frac\s*")
-    while True:
-        match = pattern.search(text)
-        if not match:
-            break
-        start = match.start()
+    while (match := _FRAC_RE.search(text)) is not None:
         idx = match.end()
         if idx >= len(text) or text[idx] != "{":
             raise ValueError(f"Expected '{{' after \\frac in expression: {text!r}")
@@ -226,63 +208,31 @@ def _replace_frac(text: str) -> str:
             raise ValueError(f"Expected denominator '{{...}}' in \\frac: {text!r}")
         den_end = _find_matching_brace(text, den_start)
         den = _replace_frac(text[den_start + 1 : den_end])
-        replacement = f"(({num})/({den}))"
-        text = text[:start] + replacement + text[den_end + 1 :]
+        text = text[: match.start()] + f"(({num})/({den}))" + text[den_end + 1 :]
     return text
 
 
-def _replace_command_with_brace(text: str, command: str, prefix: str, suffix: str) -> str:
-    """Replace \\command{arg} with prefix + arg + suffix using balanced braces."""
-    pattern = re.compile(rf"\\{command}\s*")
-    while True:
-        match = pattern.search(text)
-        if not match:
-            break
-        start = match.start()
+def _replace_braced(text: str, pattern: re.Pattern[str], prefix: str, suffix: str) -> str:
+    while (match := pattern.search(text)) is not None:
         idx = match.end()
         if idx >= len(text) or text[idx] != "{":
-            # Bare command (e.g. \sqrt x) - leave untouched after stripping slash if needed.
-            text = text[:start] + prefix + text[idx:]
+            text = text[: match.start()] + prefix + text[idx:]
             continue
         arg_end = _find_matching_brace(text, idx)
-        arg = _replace_command_with_brace(text[idx + 1 : arg_end], command, prefix, suffix)
-        text = text[:start] + f"{prefix}{arg}{suffix}" + text[arg_end + 1 :]
-    return text
-
-
-def _replace_latex_wrappers(text: str) -> str:
-    """Unwrap \\mathrm{...}, \\text{...}, \\mathit{...}, \\mathbf{...}, \\operatorname{...}."""
-    for cmd in ("mathrm", "text", "textit", "textbf", "mathit", "mathbf", "mathsf", "operatorname"):
-        text = _replace_command_with_brace(text, cmd, "", "")
+        arg = _replace_braced(text[idx + 1 : arg_end], pattern, prefix, suffix)
+        text = text[: match.start()] + f"{prefix}{arg}{suffix}" + text[arg_end + 1 :]
     return text
 
 
 def _replace_powers_and_subscripts(text: str) -> str:
-    """Convert braced subscripts k_{max} -> k_max and powers ^{...} -> **(...)."""
-    # First handle braced subscripts with balanced braces
-    while True:
-        match = re.search(r"([A-Za-z_][A-Za-z0-9_]*)_\{", text)
-        if not match:
-            break
-        brace_idx = match.end() - 1
-        end_idx = _find_matching_brace(text, brace_idx)
-        sub_raw = text[brace_idx + 1 : end_idx].strip()
-        sub_clean = re.sub(r"[\s\\]+", "_", sub_raw).strip("_")
-        replacement = f"{match.group(1)}_{sub_clean}"
-        text = text[: match.start()] + replacement + text[end_idx + 1 :]
-
-    # Handle braced exponents ^{...}
-    while True:
-        idx = text.find("^{")
-        if idx == -1:
-            break
+    while (match := re.search(r"([A-Za-z_][A-Za-z0-9_]*)_\{", text)) is not None:
+        end_idx = _find_matching_brace(text, match.end() - 1)
+        sub_clean = re.sub(r"[\s\\]+", "_", text[match.end() : end_idx].strip()).strip("_")
+        text = text[: match.start()] + f"{match.group(1)}_{sub_clean}" + text[end_idx + 1 :]
+    while (idx := text.find("^{")) != -1:
         end_idx = _find_matching_brace(text, idx + 1)
-        exp_inner = text[idx + 2 : end_idx]
-        text = text[:idx] + f"**({exp_inner})" + text[end_idx + 1 :]
-
-    # Handle simple exponents like ^2, ^n, ^-1
-    text = re.sub(r"\^\s*([+-]?(?:\d+(?:\.\d+)?|[A-Za-z_][A-Za-z0-9_]*))", r"**(\1)", text)
-    return text
+        text = text[:idx] + f"**({text[idx + 2 : end_idx]})" + text[end_idx + 1 :]
+    return re.sub(r"\^\s*([+-]?(?:\d+(?:\.\d+)?|[A-Za-z_][A-Za-z0-9_]*))", r"**(\1)", text)
 
 
 def _pre_security_check(expr_str: str) -> None:
@@ -293,14 +243,12 @@ def _pre_security_check(expr_str: str) -> None:
     for bad_ch in ("[", "]", ";", ":", "=", '"', "'", "`", "@", "#"):
         if bad_ch in expr_str:
             raise UnsafeExpressionError(f"Disallowed character {bad_ch!r} in expression.")
-    # Reject attribute access on identifiers (e.g., os.system or a.b) while permitting 0.4 or 1.5e-3.
+    # Block identifier attribute access (e.g. os.system, a.b) while allowing floats like 0.4, 1.5e-3.
     if re.search(r"(?<![0-9])\.[A-Za-z_]|[A-Za-z_]\.[A-Za-z_]", expr_str):
         raise UnsafeExpressionError("Attribute dot access is not allowed in expressions.")
-    # Reject forbidden Python builtins/keywords as standalone identifiers.
     for match in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_]*)\b", expr_str):
-        word = match.group(1)
-        if word in _FORBIDDEN_KEYWORDS:
-            raise UnsafeExpressionError(f"Disallowed keyword {word!r} in expression.")
+        if match.group(1) in _FORBIDDEN_KEYWORDS:
+            raise UnsafeExpressionError(f"Disallowed keyword {match.group(1)!r} in expression.")
 
 
 def normalize_latex_expression(expr_str: str) -> str:
@@ -308,110 +256,70 @@ def normalize_latex_expression(expr_str: str) -> str:
     if not expr_str or not expr_str.strip():
         raise UnsafeExpressionError("Expression is empty.")
 
-    s = expr_str.strip()
-    # Remove enclosing display/inline math delimiters if present.
-    s = re.sub(r"^\$\$|\$\$$", "", s).strip()
+    s = re.sub(r"^\$\$|\$\$$", "", expr_str.strip()).strip()
     if s.startswith("$") and s.endswith("$") and len(s) >= 2:
         s = s[1:-1].strip()
 
-    # Strip harmless LaTeX spacing/sizing tokens BEFORE security check so \; and \: pass.
+    # Strip harmless LaTeX spacing/sizing tokens before security check so \; and \: pass.
     for token in (r"\left", r"\right", r"\,", r"\;", r"\:", r"\!", r"\quad", r"\qquad", r"\ "):
         s = s.replace(token, " ")
     s = s.replace(r"\%", "")
-    # Reject raw backticks/quotes/dunders/semicolons/etc.
     _pre_security_check(s)
 
-    # Unicode operator & Greek normalization
-    s = s.replace("−", "-").replace("–", "-").replace("—", "-")
-    s = s.replace("×", "*").replace("·", "*").replace("∗", "*").replace("⋅", "*")
-    s = s.replace("÷", "/")
-    s = s.translate(_SUBSCRIPT_MAP)
+    s = s.translate(_UNICODE_OPS_MAP)
     s = re.sub(r"([⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺]+)", lambda m: f"**({m.group(1).translate(_SUPERSCRIPT_MAP)})", s)
-    for uni_ch, ascii_name in _GREEK_UNICODE_MAP.items():
-        s = s.replace(uni_ch, f" {ascii_name} ")
+    for uni_ch, ascii_name in GREEK_UNICODE_MAP.items():
+        if uni_ch in s:
+            s = s.replace(uni_ch, f" {ascii_name} ")
 
-    # Unwrap styling commands and replace nested fractions & square roots
-    s = _replace_latex_wrappers(s)
+    s = _replace_braced(s, _LATEX_WRAPPER_RE, "", "")
     s = _replace_frac(s)
-    s = _replace_command_with_brace(s, "sqrt", "sqrt(", ")")
-    # Replace \exp{x} style or \exp(x)
-    s = re.sub(r"\\exp\b", " exp ", s)
-    s = re.sub(r"\\ln\b", " ln ", s)
-    s = re.sub(r"\\log\b", " log ", s)
-    s = re.sub(r"\\sin\b", " sin ", s)
-    s = re.sub(r"\\cos\b", " cos ", s)
-    s = re.sub(r"\\tan\b", " tan ", s)
-    s = re.sub(r"\\pi\b", " pi ", s)
-    s = re.sub(r"\\max\b", " max ", s)
-    s = re.sub(r"\\min\b", " min ", s)
-    s = s.replace(r"\cdot", " * ").replace(r"\times", " * ").replace(r"\div", " / ")
-
-    for cmd in sorted(_GREEK_LATEX_MAP, key=len, reverse=True):
-        s = re.sub(re.escape(cmd) + r"(?![A-Za-z])", f" {_GREEK_LATEX_MAP[cmd]} ", s)
-
-    # Convert e^{...} cleanly to exp(...) before general power handling if applicable
+    s = _replace_braced(s, _SQRT_RE, "sqrt(", ")")
+    s = _LATEX_TOKEN_RE.sub(lambda m: f" {_LATEX_TOKEN_MAP[m.group(1)]} ", s)
     s = _replace_powers_and_subscripts(s)
 
-    # Clean up remaining braces that may wrap function args like exp{...} or simple groups.
-    if "\\" in s:
-        # Unknown LaTeX command left over (e.g., \text leftover or unsupported macro).
-        unknown_cmds = re.findall(r"\\[A-Za-z]+", s)
-        if unknown_cmds:
-            raise ValueError(f"Unsupported LaTeX command(s): {', '.join(sorted(set(unknown_cmds)))}")
+    if unknown_cmds := re.findall(r"\\[A-Za-z]+", s):
+        raise ValueError(f"Unsupported LaTeX command(s): {', '.join(sorted(set(unknown_cmds)))}")
     if "{" in s or "}" in s:
         raise UnsafeExpressionError(f"Unexpected braces remaining in normalized expression: {s!r}")
-
     return s.strip()
 
 
 def _split_symbol_product(token: str, known_set: set[str]) -> list[str] | None:
     """Decompose a concatenated token like 'SI' into ['S', 'I'] iff every piece is a known symbol."""
-    if not token or token in known_set or token in ALLOWED_FUNCTIONS or token in ALLOWED_CONSTANTS:
-        return None
-    if len(token) < 2:
+    if len(token) < 2 or token in known_set or token in ALLOWED_FUNCTIONS or token in ALLOWED_CONSTANTS:
         return None
     symbols_sorted = sorted((k for k in known_set if k), key=len, reverse=True)
-    if not symbols_sorted:
-        return None
-
-    n = len(token)
-    dp: list[list[str] | None] = [None] * (n + 1)
-    dp[0] = []
-    for i in range(n):
+    dp: list[list[str] | None] = [[]] + [None] * len(token)
+    for i in range(len(token)):
         if dp[i] is None:
             continue
         for sym in symbols_sorted:
-            if token.startswith(sym, i):
-                end = i + len(sym)
-                if dp[end] is None:
-                    dp[end] = dp[i] + [sym]  # type: ignore[operator]
-    if dp[n] is not None and len(dp[n]) >= 2:  # type: ignore[arg-type]
-        return dp[n]
-    return None
+            if token.startswith(sym, i) and dp[i + len(sym)] is None:
+                dp[i + len(sym)] = [*dp[i], sym]  # type: ignore[misc]
+    result = dp[len(token)]
+    return result if result and len(result) >= 2 else None
 
 
 def _insert_implicit_multiplication(normalized: str, known_set: set[str]) -> str:
     """Insert explicit '*' operators using token rules (safer than SymPy implicit_multiplication)."""
     raw_tokens: list[tuple[str, str]] = []
     for m in _TOKEN_RE.finditer(normalized):
-        kind = m.lastgroup
-        val = m.group()
+        kind, val = m.lastgroup or "IDENT", m.group()
         if kind == "WS":
             continue
         if kind == "OTHER":
             raise UnsafeExpressionError(f"Unexpected character {val!r} in expression.")
         if kind == "IDENT":
-            # Re-check forbidden words after normalization (e.g. from \mathrm{import})
             if val in _FORBIDDEN_KEYWORDS:
                 raise UnsafeExpressionError(f"Disallowed keyword {val!r} in expression.")
-            split = _split_symbol_product(val, known_set)
-            if split is not None:
+            if (split := _split_symbol_product(val, known_set)) is not None:
                 for idx, part in enumerate(split):
                     if idx > 0:
                         raw_tokens.append(("OP", "*"))
                     raw_tokens.append(("IDENT", part))
                 continue
-        raw_tokens.append((kind or "IDENT", val))
+        raw_tokens.append((kind, val))
 
     if not raw_tokens:
         raise UnsafeExpressionError("Expression contains no tokens.")
@@ -419,55 +327,23 @@ def _insert_implicit_multiplication(normalized: str, known_set: set[str]) -> str
     out: list[str] = []
     for i, (kind, val) in enumerate(raw_tokens):
         if i > 0:
-            prev_kind, prev_val = raw_tokens[i - 1]
-            prev_is_func = (
-                prev_kind == "IDENT"
-                and prev_val in ALLOWED_FUNCTIONS
-                and prev_val not in known_set
-            )
-            need_mul = False
-            if prev_kind == "NUMBER" and (kind == "IDENT" or val == "("):
-                need_mul = True
-            elif prev_val == ")" and (kind in ("NUMBER", "IDENT") or val == "("):
-                need_mul = True
-            elif prev_kind == "IDENT" and not prev_is_func:
-                if kind in ("IDENT", "NUMBER") or val == "(":
-                    need_mul = True
-            if need_mul:
+            pk, pv = raw_tokens[i - 1]
+            prev_is_func = pk == "IDENT" and pv in ALLOWED_FUNCTIONS and pv not in known_set
+            if (
+                (pk == "NUMBER" and (kind == "IDENT" or val == "("))
+                or (pv == ")" and (kind in ("NUMBER", "IDENT") or val == "("))
+                or (pk == "IDENT" and not prev_is_func and (kind in ("IDENT", "NUMBER") or val == "("))
+            ):
                 out.append("*")
         out.append(val)
-
     return "".join(out)
-
-
-def _rewrite_reserved_identifiers(infix: str, safe_map: dict[str, str]) -> str:
-    """Replace Python reserved-keyword symbols (e.g. 'lambda') with safe aliases before parse_expr."""
-    keyword_items = {orig: safe for orig, safe in safe_map.items() if orig != safe}
-    if not keyword_items:
-        return infix
-
-    def _sub(match: re.Match[str]) -> str:
-        word = match.group(0)
-        return keyword_items.get(word, word)
-
-    return re.sub(r"\b[A-Za-z_][A-Za-z0-9_]*\b", _sub, infix)
-
-
-def _audit_sympy_ast(expr: sp.Expr) -> None:
-    """Ensure only whitelisted math functions appear in the parsed SymPy AST."""
-    for node in sp.preorder_traversal(expr):
-        if isinstance(node, sp.Function):
-            if not isinstance(node, _ALLOWED_SYMPY_FUNCS):
-                raise UnsafeExpressionError(f"Disallowed function call in AST: {type(node).__name__}")
 
 
 def parse_math_expression(expr_str: str, known_symbols: Iterable[str]) -> sp.Expr:
     """Safely parse a LaTeX or infix math expression into a SymPy expression.
 
-    Guards against:
-    - arbitrary code injection (strict pre-check, empty builtins, post-parse AST whitelist),
-    - SymPy built-in collisions (S, E, I, N, C, O, Q, beta, gamma),
-    - Python reserved keywords used as math symbols (e.g., lambda).
+    Guards against code injection, SymPy built-in collisions (S, E, I, N, C, O, Q, beta, gamma),
+    and Python reserved keywords used as math symbols (e.g., lambda).
     """
     symbol_list = list(dict.fromkeys(s for s in known_symbols if s))
     known_set = set(symbol_list)
@@ -475,25 +351,24 @@ def parse_math_expression(expr_str: str, known_symbols: Iterable[str]) -> sp.Exp
     normalized = normalize_latex_expression(expr_str)
     infix = _insert_implicit_multiplication(normalized, known_set)
 
-    # Include 'lambda' in safe_map if it appears even when undeclared so validator reports
-    # UNDECLARED_SYMBOL instead of a confusing Python SyntaxError.
+    # Alias keyword tokens even when undeclared so validator emits UNDECLARED_SYMBOL, not SyntaxError.
     all_for_map = list(symbol_list)
     for tok in re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", infix):
         if keyword.iskeyword(tok) and tok not in all_for_map:
             all_for_map.append(tok)
     safe_map = build_safe_ident_map(all_for_map)
-    parse_ready = _rewrite_reserved_identifiers(infix, safe_map)
+    keyword_items = {orig: safe for orig, safe in safe_map.items() if orig != safe}
+    parse_ready = (
+        re.sub(r"\b[A-Za-z_][A-Za-z0-9_]*\b", lambda m: keyword_items.get(m.group(0), m.group(0)), infix)
+        if keyword_items
+        else infix
+    )
 
-    local_dict: dict[str, object] = {}
-    # Whitelist math constants and functions first; known_symbols override them so e.g.
-    # 'gamma' or 'beta' (or even 'min') are always treated as symbols if declared.
-    local_dict.update(ALLOWED_CONSTANTS)
-    local_dict.update(ALLOWED_FUNCTIONS)
+    # Known symbols override whitelisted constants/functions so e.g. 'gamma' stays a Symbol.
+    local_dict: dict[str, object] = {**ALLOWED_CONSTANTS, **ALLOWED_FUNCTIONS}
     for orig, safe in safe_map.items():
         local_dict[safe] = sp.Symbol(orig, real=True)
 
-    # Provide only minimal SymPy constructors in global_dict; block Python builtins and
-    # SymPy single-letter singletons (S, E, I, N, C, O, Q).
     global_dict: dict[str, object] = {
         "__builtins__": {},
         "Symbol": sp.Symbol,
@@ -518,5 +393,7 @@ def parse_math_expression(expr_str: str, known_symbols: Iterable[str]) -> sp.Exp
     if not isinstance(expr, sp.Basic):
         raise ValueError(f"Expression did not evaluate to a symbolic math object: {expr_str!r}")
 
-    _audit_sympy_ast(expr)
+    for node in sp.preorder_traversal(expr):
+        if isinstance(node, sp.Function) and not isinstance(node, _ALLOWED_SYMPY_FUNCS):
+            raise UnsafeExpressionError(f"Disallowed function call in AST: {type(node).__name__}")
     return sp.sympify(expr)

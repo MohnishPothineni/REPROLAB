@@ -36,7 +36,6 @@ class StateVariable(BaseModel):
     symbol: str = Field(..., min_length=1)
     name: str
     initial_value: float | None = None
-    initial_value_missing: bool = False
     unit: str | None = None
     description: str | None = None
 
@@ -47,7 +46,6 @@ class ParameterSpec(BaseModel):
     symbol: str = Field(..., min_length=1)
     name: str
     value: float | None = None
-    value_missing: bool = False
     unit: str | None = None
     min_value: float | None = None
     max_value: float | None = None
@@ -184,4 +182,3 @@ class NotebookExportRequest(BaseModel):
     parameter_overrides: dict[str, float] = Field(default_factory=dict)
     initial_overrides: dict[str, float] = Field(default_factory=dict)
     replication_metrics: dict[str, float] | None = None
-    include_counterfactual_cell: bool = True

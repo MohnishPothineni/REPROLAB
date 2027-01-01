@@ -289,11 +289,6 @@
           "default": null,
           "title": "Value"
         },
-        "value_missing": {
-          "default": false,
-          "title": "Value Missing",
-          "type": "boolean"
-        },
         "unit": {
           "anyOf": [
             {
@@ -384,11 +379,6 @@
           ],
           "default": null,
           "title": "Initial Value"
-        },
-        "initial_value_missing": {
-          "default": false,
-          "title": "Initial Value Missing",
-          "type": "boolean"
         },
         "unit": {
           "anyOf": [
