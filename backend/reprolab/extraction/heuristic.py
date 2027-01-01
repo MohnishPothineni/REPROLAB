@@ -149,7 +149,12 @@ def extract_heuristic(parsed_pdf: ParsedPDF) -> ModelIR:
     referenced: set[str] = set()
     for eq in equations:
         try:
-            expr = parse_math_expression(eq.rhs_latex, known_candidates)
+            expr = parse_math_expression(
+                eq.rhs_latex,
+                known_candidates,
+                state_variables=state_order,
+                time_variable=time_var,
+            )
             eq.rhs_sympy = str(expr)
             referenced.update(s.name for s in expr.free_symbols)
         except Exception:
