@@ -339,7 +339,12 @@ def _insert_implicit_multiplication(normalized: str, known_set: set[str]) -> str
     return "".join(out)
 
 
-def parse_math_expression(expr_str: str, known_symbols: Iterable[str]) -> sp.Expr:
+def parse_math_expression(
+    expr_str: str,
+    known_symbols: Iterable[str],
+    state_variables: Iterable[str] | None = None,
+    time_variable: str = "t",
+) -> sp.Expr:
     """Safely parse a LaTeX or infix math expression into a SymPy expression.
 
     Guards against code injection, SymPy built-in collisions (S, E, I, N, C, O, Q, beta, gamma),
@@ -349,6 +354,13 @@ def parse_math_expression(expr_str: str, known_symbols: Iterable[str]) -> sp.Exp
     known_set = set(symbol_list)
 
     normalized = normalize_latex_expression(expr_str)
+    # Strip ODE time-argument notation like u(t) / C_central(t) before implicit multiplication.
+    if state_variables and time_variable:
+        sv_list = sorted({s for s in state_variables if s}, key=len, reverse=True)
+        if sv_list:
+            sv_pat = "|".join(re.escape(s) for s in sv_list)
+            t_pat = re.escape(time_variable)
+            normalized = re.sub(rf"\b({sv_pat})\s*\(\s*{t_pat}\s*\)", r" \1 ", normalized)
     infix = _insert_implicit_multiplication(normalized, known_set)
 
     # Alias keyword tokens even when undeclared so validator emits UNDECLARED_SYMBOL, not SyntaxError.

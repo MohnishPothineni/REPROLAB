@@ -9,7 +9,7 @@ from pathlib import Path
 try:
     from dotenv import load_dotenv
 
-    load_dotenv()
+    load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 except ImportError:
     pass
 
@@ -61,7 +61,12 @@ def extract_from_pdf(
         api_key = _provider_key(chosen)
         if not api_key:
             raise ValueError(f"API key for '{chosen}' is not configured.")
-        model_ir = extract_via_llm(chosen, parsed, api_key=api_key)
+        model_ir = extract_via_llm(
+            chosen,
+            parsed,
+            api_key=api_key,
+            model=os.getenv("GEMINI_MODEL") or None if chosen == "gemini" else None,
+        )
     else:
         raise ValueError(f"Unknown extraction backend {backend!r}. Expected auto|heuristic|gemini|anthropic|openai.")
 

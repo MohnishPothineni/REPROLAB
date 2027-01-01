@@ -74,6 +74,26 @@ def test_allowed_math_functions_and_scientific_literals() -> None:
     assert {s.name for s in expr.free_symbols} == {"t", "x"}
 
 
+def test_state_variable_time_argument_notation_stripped() -> None:
+    known = ["c2", "u", "y", "C_central", "k", "t"]
+    states = ["u", "y", "C_central"]
+
+    expr1 = parse_math_expression("-c2 * u(t) * y(t)", known, state_variables=states, time_variable="t")
+    c2, u, y, C_central, k, t = [sp.Symbol(s, real=True) for s in known]
+    assert sp.simplify(expr1 - (-c2 * u * y)) == 0
+    assert t not in expr1.free_symbols
+
+    expr2 = parse_math_expression(r"u\left(t\right) y\left(t\right) + C_{central}(t)", known, state_variables=states, time_variable="t")
+    assert sp.simplify(expr2 - (u * y + C_central)) == 0
+    assert t not in expr2.free_symbols
+
+    # Preserve exp(t), explicit multiplication u * (t), and non-state calls like k(t + 1) -> k*(t+1)
+    expr3 = parse_math_expression(r"\exp(t) + u * (t) + k * (t + 1)", known, state_variables=states, time_variable="t")
+    assert sp.simplify(expr3 - (sp.exp(t) + u * t + k * (t + 1))) == 0
+    expr4 = parse_math_expression("k(t + 1)", known, state_variables=states, time_variable="t")
+    assert sp.simplify(expr4 - k * (t + 1)) == 0
+
+
 @pytest.mark.parametrize(
     "payload",
     [

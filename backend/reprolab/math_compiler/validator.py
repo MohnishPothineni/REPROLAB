@@ -177,7 +177,12 @@ def validate_model_ir(model_ir: ModelIR) -> tuple[ValidationReport, dict[str, sp
             issues.append(ValidationIssue(severity="error", code="UNDECLARED_TARGET", message=f"Equation targets undeclared state variable '{target}'.", symbol=target))
 
         try:
-            expr = parse_math_expression(eq.rhs_latex or eq.rhs_sympy or "", known_list)
+            expr = parse_math_expression(
+                eq.rhs_latex or eq.rhs_sympy or "",
+                known_list,
+                state_variables=state_order,
+                time_variable=model_ir.time_variable,
+            )
         except UnsafeExpressionError as exc:
             issues.append(ValidationIssue(severity="error", code="UNSAFE_EXPRESSION", message=f"Unsafe expression in d{target}/dt: {exc}", symbol=target))
             continue

@@ -45,6 +45,7 @@ Return ONLY a single valid JSON object matching this schema (no markdown fences,
 }
 Rules:
 - Put ONLY the right-hand side of each ODE in rhs_latex (e.g. "-beta * S * I / N", NOT "dS/dt = ...").
+- Write state variables without "(t)" (e.g. "S", not "S(t)").
 - Never invent missing parameter values or initial conditions; set them to null.
 - Preserve parameter units exactly as printed (even if they conflict with time_unit)."""
 
@@ -71,7 +72,7 @@ def _build_gemini(api_key: str, model: str, prompt: str, img_b64: str | None) ->
     return (
         f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
         {"x-goog-api-key": api_key, "Content-Type": "application/json"},
-        {"contents": [{"parts": parts}], "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json"}},
+        {"contents": [{"role": "user", "parts": parts}], "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json"}},
     )
 
 
@@ -105,7 +106,7 @@ def _build_openai(api_key: str, model: str, prompt: str, img_b64: str | None) ->
 
 _RequestBuilder = Callable[[str, str, str, str | None], tuple[str, dict[str, str], dict[str, Any]]]
 _PROVIDERS: dict[str, tuple[str, _RequestBuilder, Callable[[dict[str, Any]], str]]] = {
-    "gemini": ("gemini-2.5-flash", _build_gemini, lambda d: str(d["candidates"][0]["content"]["parts"][0]["text"])),
+    "gemini": ("gemini-3.5-flash-lite", _build_gemini, lambda d: str(d["candidates"][0]["content"]["parts"][0]["text"])),
     "anthropic": ("claude-sonnet-4-5", _build_anthropic, lambda d: str(d["content"][0]["text"])),
     "openai": ("gpt-4o", _build_openai, lambda d: str(d["choices"][0]["message"]["content"])),
 }
