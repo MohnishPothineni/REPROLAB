@@ -11,6 +11,7 @@ import pytest
 
 from reprolab.benchmarks import BENCHMARK_IDS, get_benchmark_model
 from reprolab.digitizer.axes import (
+    _MULTIPLIER_RE,
     TickLabel,
     calibrate_from_bounds,
     fit_calibration,
@@ -152,6 +153,25 @@ def test_log_axes_are_recognized(texts: list[str], is_power: bool) -> None:
 def test_unusable_tick_labels_ask_for_manual_bounds(texts: list[str]) -> None:
     with pytest.raises(DigitizationError, match="x_bounds manually"):
         fit_calibration(x_labels(texts), FRAME, "x")
+
+
+def test_multiplier_regex_ignores_plain_numbers() -> None:
+    for plain in ("12", "15", "100"):
+        assert _MULTIPLIER_RE.fullmatch(plain) is None
+    for valid, exp in (("1e6", "6"), ("1e-6", "-6"), ("×10^6", "6"), ("x10-3", "-3")):
+        m = _MULTIPLIER_RE.fullmatch(valid)
+        assert m is not None and m.group(1) == exp
+
+
+def test_single_spurious_superscript_falls_back_to_linear() -> None:
+    labels = [
+        TickLabel(100, "0", False),
+        TickLabel(300, "50", False),
+        TickLabel(500, "100", True),
+    ]
+    calibration, _warnings = fit_calibration(labels, FRAME, "x")
+    assert calibration.scale == "linear"
+    assert calibration.bounds == pytest.approx((0.0, 100.0))
 
 
 # --- Full pipeline on rendered plots ---

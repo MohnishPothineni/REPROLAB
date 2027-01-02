@@ -18,7 +18,7 @@ AxisName = Literal["x", "y"]
 
 _NUMBER_RE = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
 _POWER_OF_TEN_RE = re.compile(r"10(-?\d{1,2})")
-_MULTIPLIER_RE = re.compile(r"(?:1|[x×]10\^?)[eE]?\+?(-?\d{1,2})")
+_MULTIPLIER_RE = re.compile(r"(?:1[eE]|[x×]10\^?)\+?(-?\d{1,2})")
 _LABEL_DEPTH_FRACTION = 0.2  # How far beyond the axis to look for tick labels.
 _MAX_TICK_THICKNESS = 8
 _TICK_PROBE_OFFSETS = (2, 3)  # Rows just past the axis line that a tick mark must cross.
@@ -131,7 +131,7 @@ def _parse_labels(labels: list[TickLabel]) -> tuple[np.ndarray, np.ndarray, bool
     powers = [
         (pixel, match) for pixel, text, is_power in cleaned if is_power and (match := _POWER_OF_TEN_RE.fullmatch(text))
     ]
-    if powers:
+    if len(powers) >= _MIN_LABELS:
         exponents = np.array([float(match.group(1)) for _pixel, match in powers])
         return np.array([pixel for pixel, _match in powers]), 10.0**exponents, True
     numbers = [(pixel, float(text)) for pixel, text, _is_power in cleaned if _NUMBER_RE.fullmatch(text)]

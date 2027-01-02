@@ -70,7 +70,7 @@ def load_observations(figure: DigitizedFigure, t_start: float) -> list[ObservedC
         raise ReplicationError("The figure has no usable curves in the model's time range.")
 
     largest = max(np.ptp(y) if scale == "log" else np.abs(y).max() for _curve, _t, y in arrays)
-    min_spread = max(_FLAT_CURVE_FRACTION * largest, np.finfo(float).tiny)
+    min_spread = max(_FLAT_CURVE_FRACTION * (largest or 1.0), 1e-12)
     return [
         ObservedCurve(curve.curve_id, curve.label, t, y, max(float(np.ptp(y)), min_spread), scale)
         for curve, t, y in arrays
@@ -107,7 +107,11 @@ def assign_curves(curves: list[ObservedCurve], trajectory: Trajectory, pinned: d
     if not free_curves or not free_variables:
         return dict(pinned)
     cost = [
-        [float(np.mean((curve.residuals(trajectory, variable) / curve.spread) ** 2)) for variable in free_variables]
+        [
+            float(np.mean(np.where(np.isfinite(r), np.clip(r, -1e6, 1e6), 1e6) ** 2))
+            for variable in free_variables
+            for r in (curve.residuals(trajectory, variable) / curve.spread,)
+        ]
         for curve in free_curves
     ]
     rows, columns = linear_sum_assignment(cost)

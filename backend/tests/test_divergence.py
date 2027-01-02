@@ -6,6 +6,7 @@ import pytest
 
 from reprolab.benchmarks import get_benchmark_model
 from reprolab.replication.divergence import diagnose_divergence
+from reprolab.replication.simulator import SimulationError
 from reprolab.schemas import DiagnosisReport, ModelIR, ReplicationRequest
 
 
@@ -120,3 +121,24 @@ def test_overrides_count_as_the_published_values(benchmark_figure) -> None:
         parameter_overrides={"k_deg": 0.48},
     )
     assert diagnose_divergence(request).status == "already_verified"
+
+
+def test_missing_values_with_zero_duration_figure_raises_simulation_error(exact_figure) -> None:
+    import numpy as np
+
+    model = model_with("biomodels_unit_mismatch", Y=None)
+    figure = exact_figure(np.zeros(10), {"c1": np.zeros(10)})
+    with pytest.raises(SimulationError, match="before the model starts"):
+        diagnose_divergence(ReplicationRequest(model_ir=model, figure=figure))
+
+
+def test_all_zero_curves_with_missing_ic_do_not_crash(exact_figure) -> None:
+    import math
+    import numpy as np
+
+    model = model_with("biomodels_unit_mismatch", Y=None)
+    figure = exact_figure(np.linspace(0.0, 10.0, 20), {"c1": np.zeros(20)}, labels={"c1": "Y"})
+    report = diagnose_divergence(ReplicationRequest(model_ir=model, figure=figure))
+    assert report.best is not None
+    assert math.isfinite(report.best.r_squared)
+    assert math.isfinite(report.best.nrmse)

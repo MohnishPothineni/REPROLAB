@@ -7,9 +7,9 @@ import pytest
 
 from reprolab.benchmarks import get_benchmark_model
 from reprolab.math_compiler.compiler import ModelCompilationError
-from reprolab.replication.observations import ReplicationError
+from reprolab.replication.observations import ReplicationError, assign_curves, load_observations
 from reprolab.replication.scoring import score_replication
-from reprolab.replication.simulator import SimulationError, Simulator
+from reprolab.replication.simulator import SimulationError, Simulator, Trajectory
 from reprolab.schemas import EquationSpec, ModelIR, PaperMetadata, ParameterSpec, ReplicationRequest, StateVariable
 
 T = np.linspace(0, 10, 200)
@@ -60,6 +60,15 @@ def test_missing_values_are_listed_and_must_be_supplied() -> None:
 def test_finite_time_blow_up_raises_instead_of_hanging() -> None:
     with pytest.raises(SimulationError):
         Simulator(make_model({"A": "a A^2"}, {"A": 1.0}, a=1.0)).simulate({}, t_end=10.0)
+
+
+def test_overflow_scale_trajectory_is_rejected_and_assign_curves_clips_cost(two_decays, exact_figure) -> None:
+    with pytest.raises(SimulationError):
+        Simulator(make_model({"A": "400 A"}, {"A": 1.0})).simulate({}, t_end=1.0)
+    curves = load_observations(exact_figure(T, {"c1": exact_a(), "c2": exact_b()}), t_start=0.0)
+    huge = Trajectory(t=T, series={"A": np.full_like(T, 1e200), "B": np.full_like(T, 1e200)})
+    assignment = assign_curves(curves, huge, {})
+    assert set(assignment.keys()) == {"c1", "c2"}
 
 
 def test_figure_ending_before_the_model_starts_is_rejected(two_decays) -> None:
