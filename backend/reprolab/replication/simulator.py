@@ -74,7 +74,7 @@ class Simulator:
                 solution = solve_ivp(rhs, (t_start, t_end), y0, method="LSODA", t_eval=t_eval, rtol=1e-6, atol=1e-9)
             except (ArithmeticError, TypeError) as exc:
                 raise SimulationError(f"The ODE system could not be evaluated: {exc}") from exc
-        if not solution.success or not np.all(np.isfinite(solution.y)):
+        if not solution.success or not np.all(np.isfinite(solution.y)) or float(np.max(np.abs(solution.y))) > 1e100:
             raise SimulationError(f"The ODE solver failed: {solution.message}")
         return Trajectory(t=solution.t, series=dict(zip(self.variables, solution.y)))
 

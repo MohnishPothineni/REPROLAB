@@ -64,6 +64,10 @@ class _Diagnosis:
         self._simulator = Simulator(request.model_ir)
         self._given = merge_overrides(self._simulator, request.parameter_overrides, request.initial_overrides)
         self._curves = load_observations(request.figure, request.model_ir.time_span[0])
+        if latest_time(self._curves) <= request.model_ir.time_span[0]:
+            raise SimulationError(
+                f"The figure ends at t={latest_time(self._curves):g}, before the model starts at t={request.model_ir.time_span[0]:g}."
+            )
         self._pinned = pin_assignments(self._curves, request.model_ir, request.curve_assignment)
         self._fitter = FigureFitter(self._simulator, self._curves, self._pinned, self._given)
         self._published = {**self._simulator.published, **self._given}
@@ -191,7 +195,7 @@ class _Diagnosis:
         """Initial conditions may be zero, so search them linearly on the scale of the figure."""
         levels = [10.0**c.y if c.scale == "log" else c.y for c in self._curves]
         largest = max(float(np.abs(level).max()) for level in levels)
-        largest = max(largest, abs(value or 0.0))
+        largest = max(largest, abs(value or 0.0), 1.0)
         may_be_negative = (value or 0.0) < 0 or min(float(level.min()) for level in levels) < -0.05 * largest
         starts = {0.0, 0.01 * largest, 0.1 * largest, 0.3 * largest, 0.6 * largest, largest}
         starts |= {float(level[0]) for level in levels}
